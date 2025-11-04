@@ -1,0 +1,943 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ========== ENUMS ==========
+enum UserRole {
+  ATTENDEE
+  EXHIBITOR
+  ORGANIZER
+  SPEAKER
+  VENUE_MANAGER
+  ADMIN
+}
+
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+  LIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum TicketStatus {
+  AVAILABLE
+  SOLD_OUT
+  LIMITED
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  CHECKED_IN
+}
+
+enum ConnectionStatus {
+  PENDING
+  CONNECTED
+  REJECTED
+  BLOCKED
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+}
+
+enum DocumentType {
+  LEGAL
+  EXHIBITOR_MANUAL
+  CONTRACT
+  PROMOTIONAL
+  OTHER
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+enum SupportTicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum SupportTicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum VenueType {
+  CONFERENCE_CENTER
+  HOTEL
+  UNIVERSITY
+  STADIUM
+  CONVENTION_CENTER
+  OUTDOOR
+  VIRTUAL
+}
+
+enum VenueStatus {
+  AVAILABLE
+  UNDER_MAINTENANCE
+  BOOKED
+  CLOSED
+}
+
+// ========== CORE MODELS ==========
+
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  password      String
+  firstName     String
+  lastName      String
+  avatar        String?
+  phone         String?
+  bio           String?
+  role          UserRole
+  isVerified    Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Profile relationships (optional 1-1)
+  attendeeProfile    AttendeeProfile?
+  exhibitorProfile   ExhibitorProfile?
+  speakerProfile     SpeakerProfile?
+  organizerProfile   OrganizerProfile?
+  venueManagerProfile VenueManagerProfile?
+  adminProfile       AdminProfile?
+
+  // Relationships
+  eventsCreated     Event[]           @relation("EventOrganizer")
+  ticketsBooked     Booking[]         @relation("AttendeeBookings")
+  connectionsAsRequester Connection[] @relation("ConnectionRequester")
+  connectionsAsReceiver Connection[]  @relation("ConnectionReceiver")
+  messagesSent      Message[]         @relation("MessageSender")
+  messagesReceived  Message[]         @relation("MessageReceiver")
+  feedbackGiven     Feedback[]
+  notifications     Notification[]
+  blogPosts         BlogPost[]
+  supportTickets    SupportTicket[]
+  supportMessages   SupportMessage[]
+  badges            Badge[]           @relation("AttendeeWithBadges")
+  payments          Payment[]         @relation("UserPayments")
+  leads             Lead[]            @relation("ExhibitorLeads")
+  documents         Document[]        @relation("DocumentUploader")
+  integrations      Integration[]
+  emailCampaigns    EmailCampaign[]   @relation("CampaignCreator")
+  chatMessages      ChatMessage[]
+  managedVenues     Venue[]           @relation("VenueManager")
+  sessionsAttended  SessionAttendee[]
+  systemLogs        SystemLog[]       @relation("AdminActions")
+  questionsAsked    Question[]        @relation("QuestionAsker")
+  questionsAnswered Question[]        @relation("QuestionAnswerer")
+  blogComments      BlogComment[]     @relation("CommentAuthor")
+  boothAppointments Appointment[]     @relation("AppointmentAttendee")
+  boothExhibitor    Booth[]           @relation("BoothExhibitor")
+  pollVotes         PollVote[]
+
+  @@map("users")
+}
+
+// ========== PROFILE MODELS ==========
+
+model AttendeeProfile {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company     String?
+  jobTitle    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  interests   UserInterest[]
+
+  @@map("attendee_profiles")
+}
+
+model ExhibitorProfile {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company     String
+  website     String?
+  description String?
+  industry    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  booths      Booth[]  @relation("ExhibitorBooths")
+
+  @@map("exhibitor_profiles")
+}
+
+model SpeakerProfile {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title        String?
+  organization String?
+  website      String?
+  linkedin     String?
+  twitter      String?
+  hourlyRate   Float?
+  isPublic     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sessions     Session[] @relation("SessionSpeaker")
+  expertise    SpeakerExpertise[]
+  contracts    Contract[] @relation("SpeakerContracts")
+
+  @@map("speaker_profiles")
+}
+
+model OrganizerProfile {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company     String
+  taxId       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("organizer_profiles")
+}
+
+model VenueManagerProfile {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company     String?
+  experience  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  specialties  VenueSpecialty[]
+  certifications VenueCertification[]
+
+  @@map("venue_manager_profiles")
+}
+
+model AdminProfile {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department  String?
+  accessLevel String   @default("STANDARD")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  permissions AdminPermission[]
+
+  @@map("admin_profiles")
+}
+
+model Venue {
+  id          String      @id @default(cuid())
+  name        String
+  description String?
+  type        VenueType
+  address     String
+  city        String
+  country     String
+  capacity    Int
+  status      VenueStatus @default(AVAILABLE)
+  pricing     Json?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  managerId   String
+  manager     User        @relation("VenueManager", fields: [managerId], references: [id], onDelete: Cascade)
+
+  events      Event[]     @relation("EventVenue")
+  bookings    VenueBooking[]
+  amenities   VenueAmenity[]
+  images      VenueImage[]
+  rules       VenueRule[]
+
+  @@map("venues")
+}
+
+model VenueBooking {
+  id          String   @id @default(cuid())
+  venueId     String
+  venue       Venue    @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  eventId     String   @unique
+  event       Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  startDate   DateTime
+  endDate     DateTime
+  status      String   @default("PENDING")
+  totalCost   Float
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("venue_bookings")
+}
+
+model SystemLog {
+  id          String   @id @default(cuid())
+  adminId     String
+  admin       User     @relation("AdminActions", fields: [adminId], references: [id], onDelete: Cascade)
+  action      String
+  resource    String
+  resourceId  String?
+  details     Json?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  @@map("system_logs")
+}
+
+model Event {
+  id          String      @id @default(cuid())
+  title       String
+  description String
+  startDate   DateTime
+  endDate     DateTime
+  venue       String
+  address     String?
+  city        String
+  country     String
+  image       String?
+  status      EventStatus @default(DRAFT)
+  capacity    Int
+  isPublic    Boolean     @default(true)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  organizerId  String
+  organizer    User        @relation("EventOrganizer", fields: [organizerId], references: [id], onDelete: Cascade)
+  
+  venueId      String?
+  venueDetails Venue?      @relation("EventVenue", fields: [venueId], references: [id], onDelete: SetNull)
+  
+  sessions     Session[]
+  booths       Booth[]
+  badges       Badge[]           @relation("EventBadges")
+  promotions   Promotion[]
+  documents    Document[]        @relation("EventDocuments")
+  analytics    EventAnalytics[]
+  aiInsights   AIInsight[]
+  emailCampaigns EmailCampaign[]
+  venueBooking VenueBooking?
+  tags         EventTag[]
+  leads        Lead[]            @relation("EventLeads")
+  tickets      Ticket[]          @relation("EventTickets")
+  contracts    Contract[]        @relation("EventContracts")
+
+  @@map("events")
+}
+
+model Ticket {
+  id          String       @id @default(cuid())
+  eventId     String
+  event       Event        @relation("EventTickets", fields: [eventId], references: [id], onDelete: Cascade)
+  type        String
+  price       Float
+  quantity    Int
+  sold        Int          @default(0)
+  status      TicketStatus @default(AVAILABLE)
+  description String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  bookings    Booking[] @relation(name: "EventTickets")
+  benefits    TicketBenefit[]
+
+  @@map("tickets")
+}
+
+model Booking {
+  id          String        @id @default(cuid())
+  ticketId    String
+  ticket      Ticket        @relation("EventTickets", fields: [ticketId], references: [id], onDelete: Cascade)
+  attendeeId  String
+  attendee    User          @relation("AttendeeBookings", fields: [attendeeId], references: [id], onDelete: Cascade)
+  quantity    Int
+  totalAmount Float
+  status      BookingStatus @default(PENDING)
+  bookedAt    DateTime      @default(now())
+  checkedInAt DateTime?
+  qrCode      String?
+
+  payments    Payment[]
+
+  @@map("bookings")
+}
+
+model Session {
+  id          String   @id @default(cuid())
+  eventId     String
+  event       Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  title       String
+  description String
+  startTime   DateTime
+  endTime     DateTime
+  capacity    Int?
+  location    String?
+  isPublished Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  speakerId   String
+  speaker     SpeakerProfile @relation("SessionSpeaker", fields: [speakerId], references: [id], onDelete: Cascade)
+
+  polls       Poll[]
+  feedback    Feedback[]
+  questions   Question[]
+  chatRoom    ChatRoom?
+  attendees   SessionAttendee[]
+  materials   Material[]      @relation("SessionMaterials")
+
+  @@map("sessions")
+}
+
+model Booth {
+  id          String   @id @default(cuid())
+  eventId     String
+  event       Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  exhibitorId String
+  exhibitor   ExhibitorProfile @relation("ExhibitorBooths", fields: [exhibitorId], references: [id], onDelete: Cascade)
+  number      String
+  size        String
+  price       Float
+  status      String   @default("ACTIVE")
+  leadsCount  Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  boothManagers User[]   @relation("BoothExhibitor")
+  appointments Appointment[]
+
+  @@map("booths")
+}
+
+model Appointment {
+  id          String   @id @default(cuid())
+  boothId     String
+  booth       Booth    @relation(fields: [boothId], references: [id], onDelete: Cascade)
+  attendeeId  String
+  attendee    User     @relation("AppointmentAttendee", fields: [attendeeId], references: [id], onDelete: Cascade)
+  title       String
+  date        DateTime
+  duration    Int
+  status      AppointmentStatus @default(PENDING)
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([boothId, attendeeId])
+  @@map("appointments")
+}
+
+model Connection {
+  id          String           @id @default(cuid())
+  requesterId String
+  requester   User             @relation("ConnectionRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  receiverId  String
+  receiver    User             @relation("ConnectionReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+  status      ConnectionStatus @default(PENDING)
+  message     String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@unique([requesterId, receiverId])
+  @@map("connections")
+}
+
+model Message {
+  id          String   @id @default(cuid())
+  senderId    String
+  sender      User     @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiverId  String
+  receiver    User     @relation("MessageReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+  content     String
+  isRead      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("messages")
+}
+
+model Badge {
+  id          String   @id @default(cuid())
+  eventId     String
+  event       Event    @relation("EventBadges", fields: [eventId], references: [id], onDelete: Cascade)
+  attendeeId  String
+  attendee    User     @relation("AttendeeWithBadges", fields: [attendeeId], references: [id], onDelete: Cascade)
+  type        String
+  qrCode      String
+  isSent      Boolean  @default(false)
+  sentAt      DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("badges")
+}
+
+model Promotion {
+  id          String   @id @default(cuid())
+  eventId     String
+  event       Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  code        String   @unique
+  name        String
+  description String?
+  discount    Float
+  type        String
+  maxUses     Int?
+  usedCount   Int      @default(0)
+  startDate   DateTime
+  endDate     DateTime
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("promotions")
+}
+
+model Document {
+  id          String       @id @default(cuid())
+  eventId     String
+  event       Event        @relation("EventDocuments", fields: [eventId], references: [id], onDelete: Cascade)
+  name        String
+  type        DocumentType
+  category    String?
+  fileUrl     String
+  version     String
+  downloads   Int          @default(0)
+  isActive    Boolean      @default(true)
+  uploadedById String
+  uploadedBy  User         @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: Cascade)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@map("documents")
+}
+
+model Material {
+  id          String   @id @default(cuid())
+  sessionId   String
+  session     Session  @relation("SessionMaterials", fields: [sessionId], references: [id], onDelete: Cascade)
+  name        String
+  type        String
+  fileUrl     String
+  size        String
+  downloads   Int      @default(0)
+  uploadedAt  DateTime @default(now())
+
+  @@map("materials")
+}
+
+model Poll {
+  id          String   @id @default(cuid())
+  sessionId   String
+  session     Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  question    String
+  isLive      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  options     PollOption[]
+  votes       PollVote[]
+
+  @@map("polls")
+}
+
+model PollOption {
+  id      String @id @default(cuid())
+  pollId  String
+  poll    Poll   @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  text    String
+  votes   Int    @default(0)
+
+  pollVotes   PollVote[]
+
+  @@map("poll_options")
+}
+
+model PollVote {
+  id        String   @id @default(cuid())
+  pollId    String
+  poll      Poll     @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  optionId  String
+  option    PollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  voterId   String
+  voter     User     @relation(fields: [voterId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([pollId, voterId])
+  @@map("poll_votes")
+}
+
+model Feedback {
+  id        String   @id @default(cuid())
+  sessionId String
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  attendeeId String
+  attendee  User     @relation(fields: [attendeeId], references: [id], onDelete: Cascade)
+  rating    Int
+  comment   String?
+  createdAt DateTime @default(now())
+
+  @@unique([sessionId, attendeeId])
+  @@map("feedback")
+}
+
+model Question {
+  id          String   @id @default(cuid())
+  sessionId   String
+  session     Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  attendeeId  String
+  attendee    User     @relation("QuestionAsker", fields: [attendeeId], references: [id], onDelete: Cascade)
+  question    String
+  isAnswered  Boolean  @default(false)
+  answer      String?
+  answeredAt  DateTime?
+  answeredById String?
+  answeredBy  User?    @relation("QuestionAnswerer", fields: [answeredById], references: [id], onDelete: SetNull)
+  votes       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("questions")
+}
+
+model Contract {
+  id          String   @id @default(cuid())
+  speakerId   String
+  speaker     SpeakerProfile @relation("SpeakerContracts", fields: [speakerId], references: [id], onDelete: Cascade)
+  eventId     String
+  event       Event    @relation("EventContracts", fields: [eventId], references: [id], onDelete: Cascade)
+  title       String
+  amount      Float
+  status      String   @default("DRAFT")
+  signedAt    DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("contracts")
+}
+
+model Payment {
+  id            String        @id @default(cuid())
+  bookingId     String
+  booking       Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User          @relation("UserPayments", fields: [userId], references: [id], onDelete: Cascade)
+  amount        Float
+  method        String
+  status        PaymentStatus @default(PENDING)
+  transactionId String?
+  paidAt        DateTime?
+  createdAt     DateTime      @default(now())
+
+  @@map("payments")
+}
+
+model Lead {
+  id          String   @id @default(cuid())
+  exhibitorId String
+  exhibitor   User     @relation("ExhibitorLeads", fields: [exhibitorId], references: [id], onDelete: Cascade)
+  eventId     String
+  event       Event    @relation("EventLeads", fields: [eventId], references: [id], onDelete: Cascade)
+  name        String
+  email       String
+  company     String?
+  notes       String?
+  score       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("leads")
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  type      String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@map("notifications")
+}
+
+model BlogPost {
+  id           String   @id @default(cuid())
+  title        String
+  excerpt      String
+  content      String
+  authorId     String
+  author       User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  category     String
+  image        String?
+  readTime     Int
+  isPublished  Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  
+  comments     BlogComment[]
+
+  @@map("blog_posts")
+}
+
+model BlogComment {
+  id        String   @id @default(cuid())
+  postId    String
+  post      BlogPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User     @relation("CommentAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  content   String
+  isApproved Boolean @default(true)
+  createdAt DateTime @default(now())
+  
+  @@map("blog_comments")
+}
+
+model EventAnalytics {
+  id          String   @id @default(cuid())
+  eventId     String
+  event       Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  date        DateTime
+  pageViews   Int      @default(0)
+  registrations Int    @default(0)
+  ticketSales Int      @default(0)
+  revenue     Float    @default(0)
+  
+  @@map("event_analytics")
+}
+
+model AIInsight {
+  id          String   @id @default(cuid())
+  eventId     String
+  event       Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  type        String
+  data        Json
+  confidence  Float
+  generatedAt DateTime @default(now())
+  
+  @@map("ai_insights")
+}
+
+model SupportTicket {
+  id          String                @id @default(cuid())
+  userId      String
+  user        User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subject     String
+  description String
+  category    String
+  priority    SupportTicketPriority @default(MEDIUM)
+  status      SupportTicketStatus   @default(OPEN)
+  assignedTo  String?
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  
+  messages    SupportMessage[]
+
+  @@map("support_tickets")
+}
+
+model SupportMessage {
+  id          String   @id @default(cuid())
+  ticketId    String
+  ticket      SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  senderId    String
+  sender      User     @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  message     String
+  isInternal  Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  
+  @@map("support_messages")
+}
+
+model ChatRoom {
+  id          String   @id @default(cuid())
+  sessionId   String   @unique
+  session     Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  
+  messages    ChatMessage[]
+  
+  @@map("chat_rooms")
+}
+
+model ChatMessage {
+  id          String   @id @default(cuid())
+  chatRoomId  String
+  chatRoom    ChatRoom @relation(fields: [chatRoomId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  message     String
+  messageType String   @default("TEXT")
+  createdAt   DateTime @default(now())
+  
+  @@map("chat_messages")
+}
+
+model EmailCampaign {
+  id             String   @id @default(cuid())
+  eventId        String
+  event          Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  creatorId      String
+  creator        User     @relation("CampaignCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  name           String
+  subject        String
+  template       String
+  recipientCount Int      @default(0)
+  sentCount      Int      @default(0)
+  openCount      Int      @default(0)
+  clickCount     Int      @default(0)
+  scheduledAt    DateTime?
+  sentAt         DateTime?
+  createdAt      DateTime @default(now())
+  
+  @@map("email_campaigns")
+}
+
+model Integration {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider     String
+  accessToken  String?
+  refreshToken String?
+  expiresAt    DateTime?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  
+  @@map("integrations")
+}
+
+// ========== RELATIONAL TABLES FOR ARRAYS ==========
+
+model UserInterest {
+  id          String   @id @default(cuid())
+  attendeeId  String
+  attendee    AttendeeProfile @relation(fields: [attendeeId], references: [id], onDelete: Cascade)
+  interest    String
+
+  @@unique([attendeeId, interest])
+  @@map("user_interests")
+}
+
+model SpeakerExpertise {
+  id          String   @id @default(cuid())
+  speakerId   String
+  speaker     SpeakerProfile @relation(fields: [speakerId], references: [id], onDelete: Cascade)
+  expertise   String
+
+  @@unique([speakerId, expertise])
+  @@map("speaker_expertise")
+}
+
+model VenueSpecialty {
+  id          String   @id @default(cuid())
+  managerId   String
+  manager     VenueManagerProfile @relation(fields: [managerId], references: [id], onDelete: Cascade)
+  specialty   String
+
+  @@unique([managerId, specialty])
+  @@map("venue_specialties")
+}
+
+model VenueCertification {
+  id            String   @id @default(cuid())
+  managerId     String
+  manager       VenueManagerProfile @relation(fields: [managerId], references: [id], onDelete: Cascade)
+  certification String
+
+  @@unique([managerId, certification])
+  @@map("venue_certifications")
+}
+
+model AdminPermission {
+  id          String   @id @default(cuid())
+  adminId     String
+  admin       AdminProfile @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  permission  String
+
+  @@unique([adminId, permission])
+  @@map("admin_permissions")
+}
+
+model VenueAmenity {
+  id        String   @id @default(cuid())
+  venueId   String
+  venue     Venue    @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  amenity   String
+
+  @@unique([venueId, amenity])
+  @@map("venue_amenities")
+}
+
+model VenueImage {
+  id        String   @id @default(cuid())
+  venueId   String
+  venue     Venue    @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  imageUrl  String
+
+  @@map("venue_images")
+}
+
+model VenueRule {
+  id        String   @id @default(cuid())
+  venueId   String
+  venue     Venue    @relation(fields: [venueId], references: [id], onDelete: Cascade)
+  rule      String
+
+  @@unique([venueId, rule])
+  @@map("venue_rules")
+}
+
+model TicketBenefit {
+  id        String   @id @default(cuid())
+  ticketId  String
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  benefit   String
+
+  @@unique([ticketId, benefit])
+  @@map("ticket_benefits")
+}
+
+model EventTag {
+  id        String   @id @default(cuid())
+  eventId   String
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  tag       String
+
+  @@unique([eventId, tag])
+  @@map("event_tags")
+}
+
+model SessionAttendee {
+  id          String   @id @default(cuid())
+  sessionId   String
+  session     Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  attendeeId  String
+  attendee    User     @relation(fields: [attendeeId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, attendeeId])
+  @@map("session_attendees")
+}

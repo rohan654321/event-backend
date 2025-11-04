@@ -1,0 +1,228 @@
+// src/app.js
+const express = require('express');
+const helmet = require('helmet');
+const cors = require('cors');
+const compression = require('compression');
+const rateLimit = require('express-rate-limit');
+const { ApolloServer } = require('apollo-server-express');
+
+const config = require('./config');
+const db = require('./config/database');
+const redis = require('./config/redis');
+const kafka = require('./config/kafka');
+const logger = require('./utils/logger');
+
+// Import middleware
+const errorHandler = require('./middleware/errorHandler');
+const requestLogger = require('./middleware/requestLogger');
+
+// Import routes
+const routes = require('./routes');
+
+// Import GraphQL
+const typeDefs = require('./graphql/schemas');
+const resolvers = require('./graphql/resolvers');
+const context = require('./graphql/context');
+
+class Application {
+  constructor() {
+    this.app = express();
+    this.server = null;
+    
+    this.initializeServices();
+    this.initializeMiddleware();
+    this.initializeRoutes();
+    this.initializeGraphQL();
+    this.initializeErrorHandling();
+  }
+
+  async initializeServices() {
+    try {
+      // Connect to database
+      await db.connect();
+      logger.info('Database connected successfully');
+
+      // Connect to Redis
+      await redis.connect();
+      logger.info('Redis connected successfully');
+
+      // Connect to Kafka
+      await kafka.connect();
+      logger.info('Kafka connected successfully');
+
+      // Start background jobs
+      require('./jobs/email.jobs');
+      require('./jobs/cleanup.jobs');
+      logger.info('Background jobs started');
+
+    } catch (error) {
+      logger.error('Failed to initialize services:', error);
+      process.exit(1);
+    }
+  }
+
+  initializeMiddleware() {
+    // Security middleware
+    this.app.use(helmet(config.security.helmet));
+    
+    // CORS
+    this.app.use(cors({
+      origin: config.security.corsOrigins,
+      credentials: true
+    }));
+
+    // Compression
+    this.app.use(compression());
+
+    // Rate limiting
+    const limiter = rateLimit({
+      windowMs: config.rateLimit.windowMs,
+      max: config.rateLimit.max,
+      message: {
+        success: false,
+        error: 'Too many requests from this IP'
+      },
+      standardHeaders: true,
+      legacyHeaders: false
+    });
+    this.app.use(limiter);
+
+    // Body parsing
+    this.app.use(express.json({ limit: '10mb' }));
+    this.app.use(express.urlencoded({ extended: true }));
+
+    // Request logging
+    this.app.use(requestLogger);
+
+    // Health check
+    this.app.get('/health', async (req, res) => {
+      const health = {
+        status: 'OK',
+        timestamp: new Date().toISOString(),
+        uptime: process.uptime(),
+        services: {
+          database: await db.healthCheck(),
+          redis: redis.isConnected,
+          kafka: true // You might want to add Kafka health check
+        }
+      };
+
+      res.status(200).json(health);
+    });
+  }
+
+  initializeRoutes() {
+    // API routes
+    this.app.use('/api', routes);
+
+    // Serve uploaded files
+    this.app.use('/uploads', express.static('uploads'));
+
+    // 404 handler
+    this.app.use('*', (req, res) => {
+      res.status(404).json({
+        success: false,
+        error: 'Route not found'
+      });
+    });
+  }
+
+  async initializeGraphQL() {
+    const apolloServer = new ApolloServer({
+      typeDefs,
+      resolvers,
+      context,
+      introspection: config.nodeEnv !== 'production',
+      playground: config.nodeEnv !== 'production',
+      formatError: (error) => {
+        logger.error('GraphQL Error:', error);
+        return {
+          message: error.message,
+          code: error.extensions?.code,
+          path: error.path
+        };
+      },
+      plugins: [
+        {
+          requestDidStart() {
+            return {
+              didResolveOperation(requestContext) {
+                logger.info('GraphQL Operation:', {
+                  operationName: requestContext.request.operationName,
+                  variables: requestContext.request.variables
+                });
+              }
+            };
+          }
+        }
+      ]
+    });
+
+    await apolloServer.start();
+    apolloServer.applyMiddleware({ 
+      app: this.app,
+      path: '/graphql',
+      cors: false
+    });
+
+    logger.info('GraphQL server started');
+  }
+
+  initializeErrorHandling() {
+    this.app.use(errorHandler);
+  }
+
+  start() {
+    this.server = this.app.listen(config.port, () => {
+      logger.info(`
+🚀 Event Management Backend Server Started!
+
+📍 Environment: ${config.nodeEnv}
+📍 Port: ${config.port}
+📍 Database: Connected
+📍 Redis: ${redis.isConnected ? 'Connected' : 'Disconnected'}
+📍 Kafka: Connected
+📍 GraphQL: http://localhost:${config.port}/graphql
+📍 Health: http://localhost:${config.port}/health
+
+      `);
+    });
+
+    // Graceful shutdown
+    process.on('SIGTERM', this.gracefulShutdown.bind(this));
+    process.on('SIGINT', this.gracefulShutdown.bind(this));
+  }
+
+  async gracefulShutdown() {
+    logger.info('Received shutdown signal, starting graceful shutdown...');
+
+    if (this.server) {
+      this.server.close(async () => {
+        logger.info('HTTP server closed');
+        
+        try {
+          await db.disconnect();
+          await redis.disconnect();
+          await kafka.disconnect();
+          logger.info('All services disconnected');
+          process.exit(0);
+        } catch (error) {
+          logger.error('Error during shutdown:', error);
+          process.exit(1);
+        }
+      });
+    }
+
+    // Force shutdown after 30 seconds
+    setTimeout(() => {
+      logger.error('Forced shutdown after timeout');
+      process.exit(1);
+    }, 30000);
+  }
+}
+
+// Create and start application
+const app = new Application();
+app.start();
+
+module.exports = app.app;
