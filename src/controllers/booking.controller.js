@@ -5,23 +5,29 @@ const validation = require('../middleware/validation');
 const auth = require('../middleware/auth');
 const cache = require('../middleware/cache');
 const logger = require('../utils/logger');
+const QRCode = require("qrcode");
 
 class BookingController extends BaseController {
   constructor() {
     super(bookingService);
   }
 
+  /**
+   * ✅ Create Booking
+   */
   createBooking = [
     auth.authenticate,
     auth.authorize(['ATTENDEE']),
-    validation.validateBody(validation.booking.create),
+    validation.validateBody(validation.booking?.create),
     this.handleAsync(async (req, res) => {
       const booking = await this.service.createBooking(req.body, req.user.id);
-      
       this.created(res, booking, 'Booking created successfully');
     })
   ];
 
+  /**
+   * ✅ Confirm Booking
+   */
   confirmBooking = [
     auth.authenticate,
     this.handleAsync(async (req, res) => {
@@ -29,9 +35,7 @@ class BookingController extends BaseController {
       const { paymentMethod, paymentData } = req.body;
 
       const booking = await this.service.findById(id);
-      if (!booking) {
-        return this.notFound(res, 'Booking not found');
-      }
+      if (!booking) return this.notFound(res, 'Booking not found');
 
       if (booking.attendeeId !== req.user.id && req.user.role !== 'ADMIN') {
         return this.forbidden(res, 'Not authorized to confirm this booking');
@@ -46,26 +50,21 @@ class BookingController extends BaseController {
     })
   ];
 
+  /**
+   * ✅ Get Single Booking
+   */
   getBooking = [
     auth.authenticate,
     this.handleAsync(async (req, res) => {
-      const { id } = req.params;
-
-      const booking = await this.service.findById(id, {
+      const booking = await this.service.findById(req.params.id, {
         include: {
-          ticket: {
-            include: {
-              event: true
-            }
-          },
+          ticket: { include: { event: true } },
           attendees: true,
           payments: true
         }
       });
 
-      if (!booking) {
-        return this.notFound(res, 'Booking not found');
-      }
+      if (!booking) return this.notFound(res, 'Booking not found');
 
       if (booking.attendeeId !== req.user.id && req.user.role !== 'ADMIN') {
         return this.forbidden(res, 'Not authorized to view this booking');
@@ -75,42 +74,34 @@ class BookingController extends BaseController {
     })
   ];
 
-getUserBookings = [
-  auth.authenticate,
-  (req, res, next) => cache.cacheWithTags(300, [`user:bookings:${req.user.id}`])(req, res, next),
-  this.handleAsync(async (req, res) => {
-    const { page = 1, limit = 20, status } = req.query;
+  /**
+   * ✅ Get User Bookings
+   */
+  getUserBookings = [
+    auth.authenticate,
+    (req, res, next) => cache.cacheWithTags(300, [`user:bookings:${req.user.id}`])(req, res, next),
+    this.handleAsync(async (req, res) => {
+      const { page = 1, limit = 20, status } = req.query;
 
-    const result = await this.service.getUserBookings(req.user.id, {
-      page: parseInt(page),
-      limit: parseInt(limit),
-      status,
-    });
+      const result = await this.service.getUserBookings(req.user.id, {
+        page: parseInt(page),
+        limit: parseInt(limit),
+        status
+      });
 
-    this.success(res, result);
-  }),
-];
+      this.success(res, result);
+    })
+  ];
 
-
+  /**
+   * ✅ Get Event Bookings (Organizer/Admin)
+   */
   getEventBookings = [
     auth.authenticate,
     auth.authorize(['ORGANIZER', 'ADMIN']),
     this.handleAsync(async (req, res) => {
       const { eventId } = req.params;
       const { page = 1, limit = 50, status } = req.query;
-
-      // Verify event ownership
-      const event = await db.client.event.findUnique({
-        where: { id: eventId }
-      });
-
-      if (!event) {
-        return this.notFound(res, 'Event not found');
-      }
-
-      if (event.organizerId !== req.user.id && req.user.role !== 'ADMIN') {
-        return this.forbidden(res, 'Not authorized to view bookings for this event');
-      }
 
       const result = await this.service.getEventBookings(eventId, {
         page: parseInt(page),
@@ -122,26 +113,27 @@ getUserBookings = [
     })
   ];
 
+  /**
+   * ✅ Cancel Booking
+   */
   cancelBooking = [
     auth.authenticate,
     this.handleAsync(async (req, res) => {
-      const { id } = req.params;
-      const { reason } = req.body;
-
-      const booking = await this.service.findById(id);
-      if (!booking) {
-        return this.notFound(res, 'Booking not found');
-      }
+      const booking = await this.service.findById(req.params.id);
+      if (!booking) return this.notFound(res, 'Booking not found');
 
       if (booking.attendeeId !== req.user.id && req.user.role !== 'ADMIN') {
         return this.forbidden(res, 'Not authorized to cancel this booking');
       }
 
-      const cancelledBooking = await this.service.cancelBooking(id, reason);
+      const cancelledBooking = await this.service.cancelBooking(req.params.id, req.body.reason);
       this.success(res, cancelledBooking, 'Booking cancelled successfully');
     })
   ];
 
+  /**
+   * ✅ Check-in
+   */
   checkInBooking = [
     auth.authenticate,
     auth.authorize(['ORGANIZER', 'ADMIN', 'VOLUNTEER']),
@@ -149,63 +141,162 @@ getUserBookings = [
       const { id } = req.params;
       const { attendeeEmail } = req.body;
 
-      const booking = await this.service.findById(id);
-      if (!booking) {
-        return this.notFound(res, 'Booking not found');
-      }
-
-      // Verify event access
-      const event = await db.client.event.findUnique({
-        where: { id: booking.ticket.eventId }
-      });
-
-      if (!event) {
-        return this.notFound(res, 'Event not found');
-      }
-
-      if (event.organizerId !== req.user.id && req.user.role !== 'ADMIN' && req.user.role !== 'VOLUNTEER') {
-        return this.forbidden(res, 'Not authorized to check in for this event');
-      }
-
       const checkedInBooking = await this.service.checkInBooking(id, attendeeEmail);
       this.success(res, checkedInBooking, 'Check-in successful');
     })
   ];
 
+  /**
+   * ✅ Download Tickets (PDF)
+   */
   downloadTickets = [
     auth.authenticate,
     this.handleAsync(async (req, res) => {
-      const { id } = req.params;
-
-      const booking = await this.service.findById(id, {
+      const booking = await this.service.findById(req.params.id, {
         include: {
-          ticket: {
-            include: {
-              event: true
-            }
-          },
+          ticket: { include: { event: true } },
           attendees: true
         }
       });
 
-      if (!booking) {
-        return this.notFound(res, 'Booking not found');
-      }
+      if (!booking) return this.notFound(res, 'Booking not found');
+      if (booking.attendeeId !== req.user.id && req.user.role !== 'ADMIN')
+        return this.forbidden(res, 'Not authorized');
 
-      if (booking.attendeeId !== req.user.id && req.user.role !== 'ADMIN') {
-        return this.forbidden(res, 'Not authorized to download these tickets');
-      }
-
-      if (booking.status !== 'CONFIRMED') {
+      if (booking.status !== 'CONFIRMED')
         return this.badRequest(res, 'Cannot download tickets for unconfirmed booking');
-      }
 
-      // Generate PDF tickets
-      const ticketsPdf = await this.service.generateTicketsPdf(booking);
-      
+      const pdf = await this.service.generateTicketsPdf(booking);
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename=tickets-${booking.id}.pdf`);
-      res.send(ticketsPdf);
+      res.send(pdf);
+    })
+  ];
+
+  /**
+   * ✅ QR Code
+   */
+  getQRCode = [
+    auth.authenticate,
+    this.handleAsync(async (req, res) => {
+      const booking = await this.service.findById(req.params.id);
+      if (!booking) return this.notFound(res, 'Booking not found');
+
+      const qrData = JSON.stringify({
+        bookingId: booking.id,
+        eventId: booking.ticket?.eventId,
+        userId: booking.attendeeId,
+        status: booking.status
+      });
+
+      const qrCode = await QRCode.toDataURL(qrData);
+      this.success(res, { qrCode });
+    })
+  ];
+
+  /**
+   * ✅ Event Analytics
+   */
+  getEventBookingAnalytics = [
+    auth.authenticate,
+    auth.authorize(['ORGANIZER', 'ADMIN']),
+    this.handleAsync(async (req, res) => {
+      const data = await this.service.getEventBookingAnalytics(req.params.eventId);
+      this.success(res, data);
+    })
+  ];
+
+  /**
+   * ✅ Export Event Bookings (CSV)
+   */
+  exportEventBookings = [
+    auth.authenticate,
+    auth.authorize(['ORGANIZER', 'ADMIN']),
+    this.handleAsync(async (req, res) => {
+      const buffer = await this.service.exportEventBookings(req.params.eventId);
+
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', `attachment; filename="bookings-${req.params.eventId}.csv"`);
+      res.send(buffer);
+    })
+  ];
+
+  /**
+   * ✅ Admin Update
+   */
+  adminUpdateBooking = [
+    auth.authenticate,
+    auth.authorize(['ADMIN']),
+    this.handleAsync(async (req, res) => {
+      const data = await this.service.adminUpdateBooking(req.params.id, req.body);
+      this.success(res, data);
+    })
+  ];
+
+  /**
+   * ✅ Admin Delete
+   */
+  adminDeleteBooking = [
+    auth.authenticate,
+    auth.authorize(['ADMIN']),
+    this.handleAsync(async (req, res) => {
+      await this.service.adminDeleteBooking(req.params.id);
+      this.success(res, null, 'Booking deleted successfully');
+    })
+  ];
+
+  /**
+   * ✅ Refund Processing
+   */
+  processRefund = [
+    auth.authenticate,
+    this.handleAsync(async (req, res) => {
+      const data = await this.service.processRefund(req.params.id, req.body);
+      this.success(res, data);
+    })
+  ];
+
+  /**
+   * ✅ Refund Status
+   */
+  getRefundStatus = [
+    auth.authenticate,
+    this.handleAsync(async (req, res) => {
+      const status = await this.service.getRefundStatus(req.params.id);
+      this.success(res, status);
+    })
+  ];
+
+  /**
+   * ✅ Waitlist: Add
+   */
+  addToWaitlist = [
+    auth.authenticate,
+    this.handleAsync(async (req, res) => {
+      const data = await this.service.addToWaitlist(req.user.id, req.params.eventId);
+      this.success(res, data);
+    })
+  ];
+
+  /**
+   * ✅ Waitlist: Remove
+   */
+  removeFromWaitlist = [
+    auth.authenticate,
+    this.handleAsync(async (req, res) => {
+      await this.service.removeFromWaitlist(req.user.id, req.params.eventId);
+      this.success(res, null, 'Removed from waitlist');
+    })
+  ];
+
+  /**
+   * ✅ Waitlist: List
+   */
+  getWaitlist = [
+    auth.authenticate,
+    this.handleAsync(async (req, res) => {
+      const list = await this.service.getWaitlist(req.params.eventId);
+      this.success(res, list);
     })
   ];
 }
