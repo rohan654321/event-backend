@@ -1,4 +1,4 @@
-import winston from "winston"
+const winston = require("winston");
 
 // Create a simple logger instance using winston
 const logger = winston.createLogger({
@@ -7,14 +7,16 @@ const logger = winston.createLogger({
     winston.format.colorize(),
     winston.format.timestamp(),
     winston.format.printf(({ timestamp, level, message }) => {
-      return `[${timestamp}] ${level}: ${message}`
+      return `[${timestamp}] ${level}: ${message}`;
     })
   ),
   transports: [new winston.transports.Console()],
-})
+});
 
 // Express middleware for logging requests
-export default function requestLogger(req, res, next) {
-  logger.info(`${req.method} ${req.url}`)
-  next()
+function requestLogger(req, res, next) {
+  logger.info(`${req.method} ${req.url}`);
+  next();
 }
+
+module.exports = requestLogger;

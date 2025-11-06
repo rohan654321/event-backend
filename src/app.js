@@ -36,30 +36,30 @@ class Application {
     this.initializeErrorHandling();
   }
 
-  async initializeServices() {
-    try {
-      // Connect to database
-      await db.connect();
-      logger.info('Database connected successfully');
+async initializeServices() {
+  try {
+    await db.connect();
+    logger.info('Database connected successfully');
 
-      // Connect to Redis
-      await redis.connect();
+    await redis.connect();
+    if (redis.isConnected) {
       logger.info('Redis connected successfully');
-
-      // Connect to Kafka
-      await kafka.connect();
-      logger.info('Kafka connected successfully');
-
-      // Start background jobs
-      require('./jobs/email.jobs');
-      require('./jobs/cleanup.jobs');
-      logger.info('Background jobs started');
-
-    } catch (error) {
-      logger.error('Failed to initialize services:', error);
-      process.exit(1);
+    } else {
+      logger.warn('Redis is unavailable, caching and pub/sub will be disabled');
     }
+
+    await kafka.connect();
+    logger.info('Kafka connected successfully');
+
+    require('./jobs/email.jobs');
+    require('./jobs/cleanup.jobs');
+    logger.info('Background jobs started');
+  } catch (error) {
+    logger.error('Failed to initialize core services:', error.message);
+    process.exit(1);
   }
+}
+
 
   initializeMiddleware() {
     // Security middleware
@@ -168,9 +168,18 @@ class Application {
     logger.info('GraphQL server started');
   }
 
-  initializeErrorHandling() {
-    this.app.use(errorHandler);
-  }
+initializeErrorHandling() {
+  // 404 handler (for unhandled routes)
+  this.app.use(errorHandler.handleNotFound);
+
+  // Global error handler (for all thrown errors)
+  this.app.use(errorHandler.handleError);
+
+  // Process-level error handling (optional but recommended)
+  errorHandler.handleUnhandledRejection();
+  errorHandler.handleUncaughtException();
+}
+
 
   start() {
     this.server = this.app.listen(config.port, () => {

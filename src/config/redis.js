@@ -1,4 +1,3 @@
-// src/config/redis.js
 const Redis = require('redis');
 const config = require('./index');
 const logger = require('../utils/logger');
@@ -17,7 +16,7 @@ class RedisClient {
       });
 
       this.client.on('error', (err) => {
-        logger.error('Redis Client Error:', err);
+        logger.error('Redis Client Error:', err.message);
         this.isConnected = false;
       });
 
@@ -26,24 +25,38 @@ class RedisClient {
         this.isConnected = true;
       });
 
-      this.client.on('disconnect', () => {
+      this.client.on('end', () => {
         logger.warn('Redis Client Disconnected');
         this.isConnected = false;
       });
 
       await this.client.connect();
+      logger.info('Redis connection established successfully');
     } catch (error) {
-      logger.error('Redis connection failed:', error);
-      throw error;
+      this.isConnected = false;
+
+      // 👇 Prevent crash if Redis fails
+      logger.warn(
+        `⚠️ Redis connection failed: ${error.message}. Continuing without Redis.`
+      );
+
+      // Don't throw — just continue
+      return null;
     }
   }
 
   async disconnect() {
-    if (this.client) {
-      await this.client.quit();
-      this.isConnected = false;
+    try {
+      if (this.client) {
+        await this.client.quit();
+        this.isConnected = false;
+        logger.info('Redis client disconnected');
+      }
+    } catch (error) {
+      logger.error('Redis disconnect error:', error.message);
     }
   }
+
 
   async set(key, value, options = {}) {
     try {
