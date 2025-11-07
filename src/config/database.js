@@ -1,4 +1,3 @@
-// src/config/database.js
 const { PrismaClient } = require('@prisma/client');
 const config = require('./index');
 const logger = require('../utils/logger');
@@ -44,6 +43,7 @@ class Database {
     try {
       await this.client.$connect();
       logger.info('Database connected successfully');
+      return true;
     } catch (error) {
       logger.error('Database connection failed:', error);
       throw error;
@@ -54,6 +54,7 @@ class Database {
     try {
       await this.client.$disconnect();
       logger.info('Database disconnected successfully');
+      return true;
     } catch (error) {
       logger.error('Database disconnection failed:', error);
       throw error;
@@ -62,7 +63,15 @@ class Database {
 
   async healthCheck() {
     try {
-      await this.client.$queryRaw`SELECT 1`;
+      // Add timeout to prevent hanging
+      const timeoutPromise = new Promise((_, reject) => {
+        setTimeout(() => reject(new Error('Database health check timeout')), 5000);
+      });
+      
+      await Promise.race([
+        this.client.$queryRaw`SELECT 1`,
+        timeoutPromise
+      ]);
       return true;
     } catch (error) {
       logger.error('Database health check failed:', error);

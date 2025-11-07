@@ -236,8 +236,8 @@ module.exports = gql`
     search: String
   }
 
-  type EventList {
-    data: [Event!]!
-    pagination: PageInfo!
-  }
+ type EventList {
+  data: [Event!]!
+  pagination: PaginationInfo!
+}
 `;

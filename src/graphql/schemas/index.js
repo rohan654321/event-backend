@@ -1,4 +1,3 @@
-// src/graphql/schemas/index.js
 const { gql } = require('apollo-server-express');
 const userSchema = require('./user.schema');
 const eventSchema = require('./event.schema');

@@ -1,4 +1,3 @@
-// src/app.js
 const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
@@ -36,30 +35,48 @@ class Application {
     this.initializeErrorHandling();
   }
 
-async initializeServices() {
-  try {
-    await db.connect();
-    logger.info('Database connected successfully');
+  async initializeServices() {
+    try {
+      // Database connection (critical - exit if fails)
+      await db.connect();
+      logger.info('Database connected successfully');
 
-    await redis.connect();
-    if (redis.isConnected) {
-      logger.info('Redis connected successfully');
-    } else {
-      logger.warn('Redis is unavailable, caching and pub/sub will be disabled');
+      // Redis connection (non-critical)
+      try {
+        await redis.connect();
+        if (redis.isConnected) {
+          logger.info('Redis connected successfully');
+        } else {
+          logger.warn('Redis is unavailable, caching and pub/sub will be disabled');
+        }
+      } catch (error) {
+        logger.warn('Redis connection failed, continuing without Redis:', error.message);
+      }
+
+      // Kafka connection (non-critical for basic functionality)
+      try {
+        await kafka.connect();
+        logger.info('Kafka connected successfully');
+      } catch (error) {
+        logger.warn('Kafka connection failed, continuing without message queue:', error.message);
+      }
+
+      // Background jobs (non-critical)
+      try {
+        require('./jobs/email.jobs');
+        require('./jobs/cleanup.jobs');
+        logger.info('Background jobs started');
+      } catch (error) {
+        logger.warn('Background jobs failed to start:', error.message);
+      }
+    } catch (error) {
+      logger.error('Failed to initialize core services:', error.message);
+      // Only exit if database connection fails
+      if (error.message.includes('Database')) {
+        process.exit(1);
+      }
     }
-
-    await kafka.connect();
-    logger.info('Kafka connected successfully');
-
-    require('./jobs/email.jobs');
-    require('./jobs/cleanup.jobs');
-    logger.info('Background jobs started');
-  } catch (error) {
-    logger.error('Failed to initialize core services:', error.message);
-    process.exit(1);
   }
-}
-
 
   initializeMiddleware() {
     // Security middleware
@@ -96,18 +113,27 @@ async initializeServices() {
 
     // Health check
     this.app.get('/health', async (req, res) => {
-      const health = {
-        status: 'OK',
-        timestamp: new Date().toISOString(),
-        uptime: process.uptime(),
-        services: {
-          database: await db.healthCheck(),
-          redis: redis.isConnected,
-          kafka: true // You might want to add Kafka health check
-        }
-      };
+      try {
+        const health = {
+          status: 'OK',
+          timestamp: new Date().toISOString(),
+          uptime: process.uptime(),
+          services: {
+            database: await db.healthCheck(),
+            redis: redis.isConnected,
+            kafka: true // Basic check since we don't have Kafka health check
+          }
+        };
 
-      res.status(200).json(health);
+        res.status(200).json(health);
+      } catch (error) {
+        logger.error('Health check failed:', error);
+        res.status(503).json({
+          status: 'ERROR',
+          timestamp: new Date().toISOString(),
+          error: 'Service unavailable'
+        });
+      }
     });
   }
 
@@ -128,58 +154,62 @@ async initializeServices() {
   }
 
   async initializeGraphQL() {
-    const apolloServer = new ApolloServer({
-      typeDefs,
-      resolvers,
-      context,
-      introspection: config.nodeEnv !== 'production',
-      playground: config.nodeEnv !== 'production',
-      formatError: (error) => {
-        logger.error('GraphQL Error:', error);
-        return {
-          message: error.message,
-          code: error.extensions?.code,
-          path: error.path
-        };
-      },
-      plugins: [
-        {
-          requestDidStart() {
-            return {
-              didResolveOperation(requestContext) {
-                logger.info('GraphQL Operation:', {
-                  operationName: requestContext.request.operationName,
-                  variables: requestContext.request.variables
-                });
-              }
-            };
+    try {
+      const apolloServer = new ApolloServer({
+        typeDefs,
+        resolvers,
+        context,
+        introspection: config.nodeEnv !== 'production',
+        playground: config.nodeEnv !== 'production',
+        formatError: (error) => {
+          logger.error('GraphQL Error:', error);
+          return {
+            message: error.message,
+            code: error.extensions?.code,
+            path: error.path
+          };
+        },
+        plugins: [
+          {
+            requestDidStart() {
+              return {
+                didResolveOperation(requestContext) {
+                  logger.info('GraphQL Operation:', {
+                    operationName: requestContext.request.operationName,
+                    variables: requestContext.request.variables
+                  });
+                }
+              };
+            }
           }
-        }
-      ]
-    });
+        ]
+      });
 
-    await apolloServer.start();
-    apolloServer.applyMiddleware({ 
-      app: this.app,
-      path: '/graphql',
-      cors: false
-    });
+      await apolloServer.start();
+      apolloServer.applyMiddleware({ 
+        app: this.app,
+        path: '/graphql',
+        cors: false
+      });
 
-    logger.info('GraphQL server started');
+      logger.info('GraphQL server started');
+    } catch (error) {
+      logger.error('Failed to initialize GraphQL:', error);
+      // Don't crash the app if GraphQL fails
+    }
   }
 
-initializeErrorHandling() {
-  // 404 handler (for unhandled routes)
-  this.app.use(errorHandler.handleNotFound);
+  initializeErrorHandling() {
+    // 404 handler (for unhandled routes)
+    this.app.use(errorHandler.handleNotFound);
 
-  // Global error handler (for all thrown errors)
-  this.app.use(errorHandler.handleError);
+    // Global error handler (for all thrown errors)
+    this.app.use(errorHandler.handleError);
 
-  // Process-level error handling (optional but recommended)
-  errorHandler.handleUnhandledRejection();
-  errorHandler.handleUncaughtException();
-}
-
+    // Process-level error handling
+    errorHandler.handleUnhandledRejection();
+    errorHandler.handleUncaughtException();
+  }
 
   start() {
     this.server = this.app.listen(config.port, () => {
@@ -193,7 +223,6 @@ initializeErrorHandling() {
 📍 Kafka: Connected
 📍 GraphQL: http://localhost:${config.port}/graphql
 📍 Health: http://localhost:${config.port}/health
-
       `);
     });
 

@@ -1,4 +1,3 @@
-// src/graphql/resolvers/booking.resolver.js
 const bookingService = require('../../services/booking.service');
 const eventService = require('../../services/event.service');
 const { AuthenticationError, ForbiddenError, UserInputError } = require('apollo-server-express');
@@ -17,7 +16,7 @@ const bookingResolvers = {
       if (eventId) where.ticket = { eventId };
       if (attendeeId) where.attendeeId = attendeeId;
 
-      return await bookingService.findMany(where, {
+      const result = await bookingService.findMany(where, {
         page,
         limit,
         include: {
@@ -30,6 +29,11 @@ const bookingResolvers = {
           attendees: true
         }
       });
+
+      return {
+        data: result.data,
+        pagination: result.pagination
+      };
     },
 
     booking: async (_, { id }, context) => {
@@ -65,11 +69,16 @@ const bookingResolvers = {
       const { status } = filter;
       const { page = 1, limit = 20 } = pagination;
 
-      return await bookingService.getUserBookings(context.user.id, {
+      const result = await bookingService.getUserBookings(context.user.id, {
         page,
         limit,
         status
       });
+
+      return {
+        data: result.data,
+        pagination: result.pagination
+      };
     },
 
     eventBookings: async (_, { eventId, pagination = {} }, context) => {
@@ -88,10 +97,15 @@ const bookingResolvers = {
         throw new ForbiddenError('Not authorized to view bookings for this event');
       }
 
-      return await bookingService.getEventBookings(eventId, {
+      const result = await bookingService.getEventBookings(eventId, {
         page,
         limit
       });
+
+      return {
+        data: result.data,
+        pagination: result.pagination
+      };
     }
   },
 

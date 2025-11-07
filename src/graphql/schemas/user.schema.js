@@ -215,8 +215,8 @@ module.exports = gql`
     search: String
   }
 
-  type UserList {
-    data: [User!]!
-    pagination: PageInfo!
-  }
+ type UserList {
+  data: [User!]!
+  pagination: PaginationInfo!
+}
 `;
